@@ -1,17 +1,16 @@
 import hashlib
-import os
 import secrets
 from datetime import datetime, timedelta, timezone
 
 import jwt
-
-
-JWT_SECRET = os.getenv("JWT_SECRET", "dev-only-change-this-secret")
-JWT_ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 15
-REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
-CROSS_SITE = os.getenv("CROSS_SITE", "false").lower() == "true"
-COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true").lower() == "true"
+from app.core.config import (
+    ACCESS_TOKEN_EXPIRE_MINUTES,
+    COOKIE_SECURE,
+    CROSS_SITE,
+    JWT_ALGORITHM,
+    JWT_SECRET,
+    REFRESH_TOKEN_EXPIRE_DAYS,
+)
 
 def create_access_token(
     user_id: int,

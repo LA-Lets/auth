@@ -1,14 +1,9 @@
-from datetime import datetime
-from uuid import UUID
-from pydantic import BaseModel, EmailStr, Field, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
 
-class RegisterRequest(BaseModel):
-    username: str
-    email: EmailStr
-    password: str
-    role: str = "user" 
+class PasswordMixin(BaseModel):
+    password: str = Field(min_length=8, max_length=128)
 
 class LoginRequest(BaseModel):
     email: EmailStr
@@ -19,30 +14,21 @@ class TokenOut(BaseModel):
     token_type: str = "bearer"
     expires_in: int = 15 * 60
 
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
 # class LoginOut(TokenOut):
 #     user: UserOut
 
 
 
 # # ---------- shared ----------
-# class PasswordMixin(BaseModel):
-#     password: str = Field(min_length=8, max_length=128)
-
-#     @field_validator("password")
-#     @classmethod
-#     def strong_password(cls, v: str) -> str:
-#         if not any(c.isupper() for c in v) or not any(c.islower() for c in v) \
-#            or not any(c.isdigit() for c in v):
-#             raise ValueError("Password needs upper, lower case and a digit")
-#         return v
-
-
-# # ---------- register ----------
-# class RegisterIn(PasswordMixin):
-#     email: EmailStr
-#     full_name: str = Field(min_length=1, max_length=100)
-#     # role is NOT accepted from the client; assign it server-side
-#     # (default role, or via an admin-only endpoint)
+class RegisterIn(PasswordMixin):
+    email: EmailStr
+    full_name: str = Field(min_length=1, max_length=100)
+    # role is NOT accepted from the client; assign it server-side
+    # (default role, or via an admin-only endpoint)
 
 
 # class UserOut(BaseModel):

@@ -30,6 +30,25 @@ def login(db, email, password):
     user = verify_credentials(db, email, password)       # raises 401 if wrong
     return issue_tokens(db, user, family_id=str(uuid4()))
 
+
+def create_user(db, data):
+    user = User(
+        username=data.full_name,
+        email=str(data.email).lower(),
+        hashed_password=hash_password(data.password),
+        user_role="user",
+        is_verified=False,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def get_user_by_email(db, email):
+    return db.query(User).filter(User.email == email.lower()).first()
+
+
 def issue_tokens(db, user, family_id):
     raw, hashed = new_refresh_token()
     db.add(RefreshToken(user_id=user.id, family_id=family_id, token_hash=hashed,
