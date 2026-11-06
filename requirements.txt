@@ -2,7 +2,9 @@ argon2-cffi
 email-validator
 fastapi
 PyJWT
+cryptography
 psycopg[binary]
+pytest
 python-dotenv
 sqlalchemy
 uvicorn

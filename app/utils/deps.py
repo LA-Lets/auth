@@ -1,11 +1,19 @@
-from fastapi import Depends, HTTPException
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from uuid import UUID
+
 import jwt
+from fastapi import Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+from app.core.database import get_db
 from app.core.token_security import decode_access_token
+from app.services.auth_services import auth_service
 
 bearer = HTTPBearer()
 
-def get_current_user(creds: HTTPAuthorizationCredentials = Depends(bearer)):
+def get_current_user(
+    creds: HTTPAuthorizationCredentials = Depends(bearer),
+    db=Depends(get_db),
+):
     try:
         payload = decode_access_token(creds.credentials)
     except jwt.ExpiredSignatureError:
@@ -13,6 +21,10 @@ def get_current_user(creds: HTTPAuthorizationCredentials = Depends(bearer)):
     except jwt.PyJWTError:
         raise HTTPException(401, "Invalid token")
     try:
-        return {"id": payload["sub"], "role": payload["role"]}
-    except KeyError:
+        user_id = UUID(payload["sub"])
+    except (KeyError, ValueError):
         raise HTTPException(401, "Invalid token")
+    identity = auth_service.get_identity(db, user_id)
+    if not identity or not identity.is_active:
+        raise HTTPException(401, "Invalid token")
+    return {"user_id": user_id}

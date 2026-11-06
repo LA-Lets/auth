@@ -12,8 +12,8 @@ class EmailOTP(Base):
     id = Column(String, primary_key=True, default=lambda: str(uuid4()))
     user_id = Column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     otp_hash = Column(String, nullable=False)
-    purpose = Column(String, default="verify_email")  # reuse later for password reset
+    purpose = Column(String, nullable=False, default="verify_email")
     expires_at = Column(DateTime(timezone=True), nullable=False)
-    attempts = Column(Integer, default=0)
-    used = Column(Boolean, default=False)
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    attempts = Column(Integer, nullable=False, default=0)
+    used = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)

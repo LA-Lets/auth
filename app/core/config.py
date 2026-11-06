@@ -1,4 +1,5 @@
 import os
+import secrets
 
 from dotenv import load_dotenv
 
@@ -14,17 +15,41 @@ if DATABASE_URL.startswith("postgres://"):
 elif DATABASE_URL.startswith("postgresql://"):
     DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
 
-JWT_SECRET = os.getenv("JWT_SECRET")
 OTP_SECRET = os.getenv("OTP_SECRET")
 
-if APP_ENV == "production" and (not JWT_SECRET or not OTP_SECRET):
-    raise RuntimeError("JWT_SECRET and OTP_SECRET must be set in production")
+JWT_PRIVATE_KEY = os.getenv("JWT_PRIVATE_KEY", "").replace("\\n", "\n")
+JWT_PUBLIC_KEY = os.getenv("JWT_PUBLIC_KEY", "").replace("\\n", "\n")
+JWT_ISSUER = os.getenv("JWT_ISSUER", "la-lets.auth")
+JWT_AUDIENCE = os.getenv("JWT_AUDIENCE", "la-lets.platform")
 
-JWT_SECRET = JWT_SECRET or "dev-only-change-this-jwt-secret"
-OTP_SECRET = OTP_SECRET or "dev-only-change-this-otp-secret"
-JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
+if APP_ENV != "production" and (not JWT_PRIVATE_KEY or not JWT_PUBLIC_KEY):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    _development_private_key = Ed25519PrivateKey.generate()
+    JWT_PRIVATE_KEY = _development_private_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+    JWT_PUBLIC_KEY = _development_private_key.public_key().public_bytes(
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode()
+
+if APP_ENV == "production" and (not JWT_PRIVATE_KEY or not JWT_PUBLIC_KEY or not OTP_SECRET):
+    raise RuntimeError("JWT_PRIVATE_KEY, JWT_PUBLIC_KEY and OTP_SECRET must be set in production")
+
+OTP_SECRET = OTP_SECRET or secrets.token_urlsafe(32)
+JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "EdDSA")
+if JWT_ALGORITHM != "EdDSA":
+    raise RuntimeError("JWT_ALGORITHM must be EdDSA")
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "15"))
 REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
 DB_POOL_RECYCLE_SECONDS = int(os.getenv("DB_POOL_RECYCLE_SECONDS", "300"))
 CROSS_SITE = os.getenv("CROSS_SITE", "false").lower() == "true"
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true").lower() == "true"
+AUTO_CREATE_TABLES = os.getenv(
+    "AUTO_CREATE_TABLES",
+    "false" if APP_ENV == "production" else "true",
+).lower() == "true"

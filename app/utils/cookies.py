@@ -1,4 +1,4 @@
-from app.core.token_security import COOKIE_SECURE, CROSS_SITE, REFRESH_TOKEN_EXPIRE_DAYS
+from app.core.config import COOKIE_SECURE, CROSS_SITE, REFRESH_TOKEN_EXPIRE_DAYS
 
 COOKIE_NAME = "refresh_token"
 

@@ -25,5 +25,5 @@ async def verify_email(data: VerifyEmailIn, db=Depends(get_db)):
 async def resend_otp(data: ResendIn, bg: BackgroundTasks, db=Depends(get_db)):
     user = get_user_by_email(db, str(data.email))
     if user and not user.is_verified:
-        issue_email_otp(db, user, bg)
+        issue_email_otp(db, user.user_id, bg)
     return {"message": "If the account exists, a new code was sent."}
