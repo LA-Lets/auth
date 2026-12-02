@@ -4,7 +4,7 @@ fastapi
 PyJWT
 cryptography
 psycopg[binary]
-pytest
 python-dotenv
 sqlalchemy
 uvicorn
+Kathayati @ git+https://github.com/slime306-sky/Kathayati.git@49217aa23c3f020ffc183967e2483885f8c78f1c

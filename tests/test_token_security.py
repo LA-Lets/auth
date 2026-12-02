@@ -1,15 +1,46 @@
 import os
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 
 import jwt
 import pytest
 
-os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
+os.environ.setdefault("APP_ENV", "test")
+os.environ.setdefault("AUTH_DATABASE_URL", "sqlite:///:memory:")
 
-from app.core import token_security
+from os_auth.core import token_security
 
 
 USER_ID = "11111111-1111-4111-8111-111111111111"
+
+
+def test_config_preserves_public_only_verifier_key():
+    env = os.environ.copy()
+    env.update(
+        {
+            "APP_ENV": "test",
+            "AUTH_DATABASE_URL": "sqlite:///:memory:",
+            "JWT_PRIVATE_KEY": "",
+            "JWT_PUBLIC_KEY": "configured-verifier-public-key",
+        }
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from os_auth.core.config import JWT_PRIVATE_KEY, JWT_PUBLIC_KEY; "
+                "print(repr(JWT_PRIVATE_KEY)); print(repr(JWT_PUBLIC_KEY))"
+            ),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+
+    assert result.stdout.splitlines() == ["''", "'configured-verifier-public-key'"]
 
 
 def test_identity_only_token_contract():

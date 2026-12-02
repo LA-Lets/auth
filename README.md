@@ -6,7 +6,15 @@ Auth owns identity and authentication for the modular monolith. It owns user reg
 
 Every user has a stable, globally unique `user_id` (UUID). The integer `users.id` is an Auth-internal primary key and must not cross a module boundary. Other modules store and exchange `user_id`, and do not import or mutate Auth ORM models.
 
-The application service in `app.services.auth_services.AuthService` is the reusable interface:
+The application service in `os_auth.services.auth_services.AuthService` is the reusable interface.
+
+Compatibility note: the previous package import path `app.services.auth_services.AuthService` is replaced by `os_auth.services.auth_services.AuthService` to avoid package-name collisions in a shared FastAPI monolith.
+
+Install the package from this repository with:
+
+```bash
+python -m pip install -e .
+```
 
 - `register_user(db, email, username, password)`
 - `authenticate_user(db, email, password)`
@@ -20,6 +28,8 @@ The application service in `app.services.auth_services.AuthService` is the reusa
 - `delete_user(db, user_id)`
 
 The service raises `AuthError` subclasses and does not depend on FastAPI request or response objects. FastAPI routes are HTTP adapters that translate those errors and manage cookies.
+
+The migration-only `create_legacy_identity(...)` service operation requires a trusted owner-attestation context and creates the identity and verification provenance together. Existing identities are not linked or attested by email match; the caller must first validate an explicit canonical UUID mapping. This operation is not exposed by an HTTP route.
 
 A future `adv-todo` module should consume identity like this:
 
@@ -45,7 +55,7 @@ For production, set PEM values through secret management, with newline character
 
 ```bash
 export APP_ENV=production
-export DATABASE_URL="postgresql+psycopg://user:password@localhost:5432/auth"
+export AUTH_DATABASE_URL="postgresql+psycopg://user:password@localhost:5432/auth"
 export JWT_PRIVATE_KEY="$(cat private-key.pem)"
 export JWT_PUBLIC_KEY="$(cat public-key.pem)"
 export JWT_ISSUER="la-lets.auth"
@@ -55,13 +65,48 @@ export COOKIE_SECURE=true
 export AUTO_CREATE_TABLES=false
 ```
 
-Development generates an ephemeral Ed25519 key pair when keys are not supplied; tokens are invalidated when the process restarts. No production secret is hardcoded.
+`APP_ENV` must be explicitly set to `development`, `test`, or `production`. Development/test may generate an ephemeral Ed25519 key pair only when both keys are absent; tokens are invalidated when the process restarts. Production requires PostgreSQL plus configured signing keys and OTP secret. No production secret is hardcoded.
+
+When Auth and ACM run as separate local processes, configure a stable shared
+Ed25519 key pair: Auth needs `JWT_PRIVATE_KEY` to issue tokens, and ACM needs
+the matching `JWT_PUBLIC_KEY` to verify them. ACM may be configured with only
+the public key; the Auth configuration must not generate a replacement pair
+when just one key is supplied. Do not rely on independently generated
+development key pairs across processes, because they will not verify one
+another's tokens.
 
 ## Database ownership and migration
 
 Auth owns the `users`, `refresh_tokens`, and `email_otps` tables. Refresh tokens are stored as SHA-256 hashes, support multiple device families, rotate transactionally, and detect reuse by revoking the complete token family. Logout revokes one session. Password changes, deactivation, and other security-sensitive changes revoke all sessions.
 
-Apply the numbered SQL files in `migrations/` with the project's PostgreSQL migration runner for a fresh installation. `migrations/001_initial_schema.sql` creates the Auth-owned tables with UUID identity from the start; it contains no legacy-user backfill or role migration. `AUTO_CREATE_TABLES` is enabled by default outside production and disabled in production so schema changes remain explicit.
+For local development, create a dedicated PostgreSQL database for Auth; do not point Auth at the TMS or ACM database:
+
+```sql
+CREATE USER auth_dev WITH PASSWORD 'replace-with-a-local-password';
+CREATE DATABASE auth_dev OWNER auth_dev;
+```
+
+Set `APP_ENV=development` and `AUTH_DATABASE_URL=postgresql+psycopg://auth_dev:your-local-password@localhost:5432/auth_dev`. Auth requires `AUTH_DATABASE_URL` and does not read or fall back to `DATABASE_URL`. See `.env.example` for a safe template.
+
+For a fresh installation, apply `migrations/001_initial_schema.sql` followed
+by `migrations/production/003_verification_provenance_production.sql` with the
+project's PostgreSQL migration process using that exact allow-listed order.
+For an existing database, inspect and adopt its schema before applying only
+the production provenance migration. Do not run every numbered file
+automatically or use a generic numbered-file glob: explicitly exclude
+`migrations/002_legacy_verification_provenance.sql` from production. If that
+development/test migration has already run, pause adoption and review every
+non-NULL provenance value against independent evidence. Do not automatically
+rewrite any such values. See
+[`migrations/README.md`](./migrations/README.md) for the exact order and
+adoption steps.
+
+The production migration records missing historical provenance as `unknown`;
+it never asserts a past verification method or changes verification state,
+refresh-token rows, or OTP rows. The `otp` server default applies to future
+rows only. The existing numbered 002 file is for local/development/test only.
+`AUTO_CREATE_TABLES` is enabled by default outside production and disabled in
+production so schema changes remain explicit.
 
 ## HTTP API
 
@@ -77,12 +122,60 @@ The existing `/auth` routes remain available for independent module development:
 
 Refresh tokens are HttpOnly cookies. `COOKIE_SECURE`, `CROSS_SITE`, and `REFRESH_TOKEN_EXPIRE_DAYS` control cookie behavior and lifetime.
 
-## Extension points
+## OTP email delivery
 
-Notification delivery is intentionally not implemented. `issue_email_otp` currently accepts a delivery task boundary; a notification module can subscribe there later without becoming an Auth dependency. Auth can also publish lightweight lifecycle events for `user.created`, `user.deactivated`, and `user.deleted`. Access Control should consume `user_id` and make authorization decisions in its own module. Neither integration is implemented here.
+Auth queues verification messages through Kathayati's public `notify()` API
+using the `resend` channel and the packaged
+`os_auth/notification_templates/auth-email-verification.md` template. Auth
+depends on the Kathayati repository at a pinned revision; it does not depend
+directly on the Resend SDK.
+
+Configure these Kathayati environment variables in the process or an
+untracked `.env` file:
+
+- `KATHAYATI_DATABASE_URL`: a dedicated notification-queue database URL. Do
+  not point it at Auth's database unless you explicitly intend the
+  `kathayati_notifications` table to be created there.
+- `KATHAYATI_TEMPLATE_DIR`: template directory; the example is relative to the
+  Auth repository root. Set an absolute path when the process working
+  directory differs.
+- `KATHAYATI_FROM_ADDRESS`: sender name and address.
+- `KATHAYATI_RESEND_API_KEY`: Resend API key used by Kathayati's Resend
+  channel.
+
+`.env.example` contains placeholders only. Verify the sender's domain with
+Resend and publish its required DNS records before using that address.
+
+Kathayati queues notifications; it does not deliver them in the Auth request.
+The Kathayati database must already have its queue table initialized with
+Kathayati's `kathayati init-db` command. This integration does not
+run that command or modify Auth's schema. Run the worker using
+`auth-kathayati-worker` (or `python -m os_auth.kathayati_worker`) rather than
+the raw Kathayati worker command: the Auth launcher logs only the failure
+stage, exception class, and a sanitized category. It never logs exception
+messages, rendered payloads, OTPs, API keys, passwords, or database URLs. A
+queued notification may contain the rendered OTP while pending or retrying,
+so restrict access to the notification database.
+Kathayati may retain provider failure text in its queue record; do not expose
+notification inspection data through an API. The worker retries provider
+failures asynchronously; Auth reports a generic `503` only when it cannot
+queue the notification. Successful queuing does not guarantee eventual
+delivery.
+
+OTP generation, HMAC hashing, persistence, the 10-minute expiry, attempt
+limits, and resend cooldown remain owned by Auth and are unchanged. Delivery
+does not verify an account automatically, and no endpoint exposes an OTP for
+development.
+
+Auth can also publish lightweight lifecycle events for `user.created`,
+`user.deactivated`, and `user.deleted`. Access Control should consume
+`user_id` and make authorization decisions in its own module.
+
+Legacy owner-attestation is separate from OTP verification. The controlled migration operator must supply `LEGACY_OWNER_ATTESTATION_SECRET` outside source control and provide an actor and reason for each attestation. The in-process authority context prevents ordinary registration/API callers from marking accounts owner-attested, but is not a security boundary against unrestricted process access.
 
 Run tests with:
 
 ```bash
+python -m pip install -e '.[test]'
 pytest -q
 ```

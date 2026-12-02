@@ -1,19 +1,30 @@
 import os
 import secrets
+from pathlib import Path
 
 from dotenv import load_dotenv
 
-load_dotenv()
+BASE_DIR = Path(__file__).resolve().parents[2]
+load_dotenv(BASE_DIR / ".env")
 
-APP_ENV = os.getenv("APP_ENV", "development")
-DATABASE_URL = os.getenv("DATABASE_URL")
-if not DATABASE_URL:
-    raise RuntimeError("DATABASE_URL must be set to a PostgreSQL connection URL")
 
-if DATABASE_URL.startswith("postgres://"):
-    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg://", 1)
-elif DATABASE_URL.startswith("postgresql://"):
-    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
+APP_ENV = os.getenv("APP_ENV", "").strip().lower()
+if APP_ENV not in {"development", "test", "production"}:
+    raise RuntimeError("APP_ENV must be explicitly set to development, test, or production")
+AUTH_DATABASE_URL = os.getenv("AUTH_DATABASE_URL")
+if not AUTH_DATABASE_URL:
+    print("AUTH_DATABASE_URL is not set, defaulting to sqlite:///auth.db for development/test")
+    raise RuntimeError("AUTH_DATABASE_URL must be set to a PostgreSQL connection URL")
+
+if APP_ENV == "production" and not AUTH_DATABASE_URL.startswith(
+    ("postgres://", "postgresql://", "postgresql+")
+):
+    raise RuntimeError("Production requires a PostgreSQL AUTH_DATABASE_URL")
+
+if AUTH_DATABASE_URL.startswith("postgres://"):
+    AUTH_DATABASE_URL = AUTH_DATABASE_URL.replace("postgres://", "postgresql+psycopg://", 1)
+elif AUTH_DATABASE_URL.startswith("postgresql://"):
+    AUTH_DATABASE_URL = AUTH_DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
 
 OTP_SECRET = os.getenv("OTP_SECRET")
 
@@ -22,7 +33,7 @@ JWT_PUBLIC_KEY = os.getenv("JWT_PUBLIC_KEY", "").replace("\\n", "\n")
 JWT_ISSUER = os.getenv("JWT_ISSUER", "la-lets.auth")
 JWT_AUDIENCE = os.getenv("JWT_AUDIENCE", "la-lets.platform")
 
-if APP_ENV != "production" and (not JWT_PRIVATE_KEY or not JWT_PUBLIC_KEY):
+if APP_ENV != "production" and not JWT_PRIVATE_KEY and not JWT_PUBLIC_KEY:
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 

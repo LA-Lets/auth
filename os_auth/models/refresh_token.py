@@ -1,6 +1,6 @@
 from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, func
 
-from app.core.database import Base
+from os_auth.core.database import Base
 
 
 class RefreshToken(Base):

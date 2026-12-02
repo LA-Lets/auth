@@ -3,7 +3,7 @@
 from uuid import uuid4
 
 from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, func
-from app.core.database import Base
+from os_auth.core.database import Base
 
 
 class EmailOTP(Base):

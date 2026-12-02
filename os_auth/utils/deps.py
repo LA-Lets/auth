@@ -4,9 +4,9 @@ import jwt
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from app.core.database import get_db
-from app.core.token_security import decode_access_token
-from app.services.auth_services import auth_service
+from os_auth.core.database import get_db
+from os_auth.core.token_security import decode_access_token
+from os_auth.services.auth_services import auth_service
 
 bearer = HTTPBearer()
 

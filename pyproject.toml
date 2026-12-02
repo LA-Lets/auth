@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "os-auth"
+version = "0.1.0"
+description = "Auth identity and session management for the platform"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "argon2-cffi",
+    "email-validator",
+    "fastapi",
+    "PyJWT",
+    "cryptography",
+    "psycopg[binary]",
+    "python-dotenv",
+    "kathayati @ git+https://github.com/slime306-sky/Kathayati.git@49217aa23c3f020ffc183967e2483885f8c78f1c",
+    "sqlalchemy",
+    "uvicorn",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest>=8.0,<9.0",
+]
+
+[project.scripts]
+auth-kathayati-worker = "os_auth.kathayati_worker:main"
+
+[tool.setuptools.packages.find]
+include = ["os_auth*"]
+
+[tool.setuptools.package-data]
+os_auth = ["notification_templates/*.md"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

@@ -1,9 +1,13 @@
-from fastapi import APIRouter, BackgroundTasks, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 
-from app.core.database import get_db
-from app.services.auth_services import get_user_by_email
-from app.services.otp_services import issue_email_otp, verify_email_otp
+from os_auth.core.database import get_db
+from os_auth.services.auth_services import get_user_by_email
+from os_auth.services.otp_services import (
+    EmailDeliveryError,
+    issue_email_otp,
+    verify_email_otp,
+)
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -22,8 +26,14 @@ async def verify_email(data: VerifyEmailIn, db=Depends(get_db)):
     return {"message": "Email verified"}
 
 @router.post("/resend-otp")
-async def resend_otp(data: ResendIn, bg: BackgroundTasks, db=Depends(get_db)):
+def resend_otp(data: ResendIn, db=Depends(get_db)):
     user = get_user_by_email(db, str(data.email))
     if user and not user.is_verified:
-        issue_email_otp(db, user.user_id, bg)
+        try:
+            issue_email_otp(db, user.user_id)
+        except EmailDeliveryError:
+            raise HTTPException(
+                503,
+                "Verification email could not be delivered.",
+            ) from None
     return {"message": "If the account exists, a new code was sent."}

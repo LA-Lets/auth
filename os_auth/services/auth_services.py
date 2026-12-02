@@ -1,18 +1,22 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import hmac
+import os
 from typing import Any
 from uuid import UUID, uuid4
 
-from app.core.password_security import hash_password, password_needs_rehash, verify_password
-from app.core.token_security import (
+from sqlalchemy import func
+
+from os_auth.core.password_security import hash_password, password_needs_rehash, verify_password
+from os_auth.core.token_security import (
     REFRESH_TOKEN_EXPIRE_DAYS,
     create_access_token,
     decode_access_token,
     hash_refresh_token,
     new_refresh_token,
 )
-from app.models.refresh_token import RefreshToken
-from app.models.users import User
+from os_auth.models.refresh_token import RefreshToken
+from os_auth.models.users import User
 
 
 class AuthError(Exception):
@@ -66,11 +70,44 @@ class Identity:
     is_verified: bool
 
 
+@dataclass(frozen=True, slots=True)
+class LegacyOwnerAttestedVerificationContext:
+    actor: str
+    reason: str
+    timestamp: datetime
+    provenance: str = "legacy_owner_attested"
+    _token: str = ""
+
+    @classmethod
+    def from_trusted_migration(
+        cls,
+        *,
+        actor: str,
+        reason: str,
+        timestamp: datetime | None = None,
+        operator_credential: str,
+    ) -> "LegacyOwnerAttestedVerificationContext":
+        expected = os.getenv("LEGACY_OWNER_ATTESTATION_SECRET")
+        if not expected or not operator_credential or not hmac.compare_digest(operator_credential, expected):
+            raise PermissionError(
+                "Trusted migration attestation is not configured or authorized."
+            )
+        if not actor or not reason:
+            raise ValueError("Legacy verification requires a trusted actor and reason.")
+        return cls(
+            actor=actor,
+            reason=reason,
+            timestamp=timestamp or now(),
+            provenance="legacy_owner_attested",
+            _token=operator_credential,
+        )
+
+
 class AuthService:
     """Application-level identity API; HTTP adapters should call this class."""
 
     def register_user(self, db, email: str, username: str, password: str) -> Identity:
-        normalized_email = email.lower()
+        normalized_email = _normalize_email(email)
         if get_user_by_email(db, normalized_email):
             raise AuthError("An account with this email already exists")
         user = User(
@@ -79,11 +116,133 @@ class AuthService:
             hashed_password=hash_password(password),
             is_verified=False,
             is_active=True,
+            verification_provenance="pending_email_verification",
         )
         db.add(user)
         db.commit()
         db.refresh(user)
         return _identity(user)
+
+    def get_user_by_email(self, db, email: str):
+        return get_user_by_email(db, email)
+
+    def find_users_by_normalized_email(self, db, email: str) -> list[User]:
+        normalized_email = _normalize_email(email)
+        return (
+            db.query(User)
+            .filter(func.lower(func.trim(User.email)) == normalized_email)
+            .all()
+        )
+
+    def create_legacy_identity(
+        self,
+        db,
+        *,
+        email: str,
+        username: str,
+        password: str,
+        verification_context: LegacyOwnerAttestedVerificationContext,
+    ) -> Identity:
+        _validate_legacy_verification_context(verification_context)
+        normalized_email = _normalize_email(email)
+        if not normalized_email or not password:
+            raise AuthError("Email and password are required")
+        if self.find_users_by_normalized_email(db, normalized_email):
+            raise AuthError("An Auth identity already exists for this normalized email")
+
+        user = User(
+            username=username,
+            email=normalized_email,
+            hashed_password=hash_password(password),
+            is_verified=True,
+            is_active=True,
+            verification_provenance=verification_context.provenance,
+            verification_reason=verification_context.reason,
+            verified_by=verification_context.actor,
+            verified_at=verification_context.timestamp,
+        )
+        db.add(user)
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        db.refresh(user)
+        return _identity(user)
+
+    def apply_legacy_owner_attestation(
+        self,
+        db,
+        user_id: UUID | str,
+        verification_context: LegacyOwnerAttestedVerificationContext,
+    ) -> Identity:
+        _validate_legacy_verification_context(verification_context)
+
+        user = _get_user_by_public_id(db, user_id)
+        if not user:
+            raise AuthError("User not found")
+
+        user.is_verified = True
+        user.verification_provenance = verification_context.provenance
+        user.verification_reason = verification_context.reason
+        user.verified_by = verification_context.actor
+        user.verified_at = verification_context.timestamp
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        return _identity(user)
+
+    def find_or_create_legacy_identity(
+        self,
+        db,
+        *,
+        email: str,
+        username: str | None = None,
+        password: str | None = None,
+        verification_context: LegacyOwnerAttestedVerificationContext | None = None,
+    ) -> Identity:
+        normalized_email = _normalize_email(email)
+        if self.find_users_by_normalized_email(db, normalized_email):
+            raise AuthError(
+                "Existing Auth identities require an explicit UUID mapping; email matching is insufficient."
+            )
+
+        if not normalized_email:
+            raise AuthError("Email is required")
+        if password is None:
+            raise AuthError("Password is required for new legacy identity creation")
+
+        created = self.register_user(
+            db,
+            normalized_email,
+            username or normalized_email.split("@", 1)[0],
+            password,
+        )
+        if verification_context is not None:
+            return self.apply_legacy_owner_attestation(db, created.user_id, verification_context)
+        return created
+
+    def preserve_legacy_password(
+        self,
+        db,
+        user_id: UUID | str,
+        *,
+        password: str,
+        legacy_hash: str,
+    ) -> bool:
+        if not password or not legacy_hash:
+            return False
+       
+        user = _get_user_by_public_id(db, user_id)
+        if not user:
+            raise AuthError("User not found")
+        if not verify_password(password, legacy_hash):
+            return False
+        user.hashed_password = legacy_hash
+        db.commit()
+        return True
 
     def authenticate_user(self, db, email: str, password: str) -> TokenPair:
         user = verify_credentials(db, email, password)
@@ -140,8 +299,28 @@ class AuthService:
 auth_service = AuthService()
 
 
+def _normalize_email(email: str | None) -> str:
+    return (email or "").strip().lower()
+
+
+def _validate_legacy_verification_context(
+    verification_context: LegacyOwnerAttestedVerificationContext,
+) -> None:
+    if not isinstance(verification_context, LegacyOwnerAttestedVerificationContext):
+        raise PermissionError("Only the trusted migration service may issue legacy owner attestation.")
+    if verification_context.provenance != "legacy_owner_attested":
+        raise PermissionError("Legacy owner attestation provenance is invalid.")
+    expected = os.getenv("LEGACY_OWNER_ATTESTATION_SECRET")
+    if (
+        not expected
+        or not verification_context._token
+        or not hmac.compare_digest(verification_context._token, expected)
+    ):
+        raise PermissionError("Trusted migration attestation is not configured or authorized.")
+
+
 def get_user_by_email(db, email):
-    return db.query(User).filter(User.email == email.lower()).first()
+    return db.query(User).filter(User.email == _normalize_email(email)).first()
 
 
 def verify_credentials(db, email: str, password: str) -> User:

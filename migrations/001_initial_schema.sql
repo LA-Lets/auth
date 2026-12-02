@@ -1,5 +1,10 @@
 -- Auth initial schema for a fresh PostgreSQL installation.
--- Apply numbered migrations in order with the platform migration runner.
+-- Production operators must use this explicit allow-list, in order:
+--   1. 001_initial_schema.sql
+--   2. production/003_verification_provenance_production.sql
+-- Never include 002_legacy_verification_provenance.sql in production.
+-- An installation where 002 has already run requires provenance review
+-- before adoption; production migration 003 preserves all non-NULL values.
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
