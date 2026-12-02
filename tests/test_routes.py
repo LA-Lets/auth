@@ -33,6 +33,7 @@ def test_auth_app_keeps_auth_verification_and_session_routes_once():
         ("/auth/refresh", "POST"),
         ("/auth/logout", "POST"),
         ("/auth/reset-password", "POST"),
+        ("/auth/users", "GET"),
     }
     for route in expected_routes:
         assert route_pairs.count(route) == 1

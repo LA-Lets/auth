@@ -77,6 +77,32 @@ def test_registration_identity_and_email_verification(monkeypatch):
     db.close()
 
 
+def test_list_identities_includes_inactive_accounts_without_secrets():
+    db = Session()
+    service = AuthService()
+    active = service.register_user(
+        db, "active@example.com", "Active", "a strong password"
+    )
+    inactive = service.register_user(
+        db, "inactive@example.com", "Inactive", "another strong password"
+    )
+    inactive_user = db.query(User).filter(User.user_id == inactive.user_id).one()
+    inactive_user.is_active = False
+    db.commit()
+
+    identities = service.list_identities(db)
+
+    assert {identity.user_id for identity in identities} == {
+        active.user_id,
+        inactive.user_id,
+    }
+    assert next(
+        identity for identity in identities if identity.user_id == inactive.user_id
+    ).is_active is False
+    assert all(not hasattr(identity, "hashed_password") for identity in identities)
+    db.close()
+
+
 def test_otp_email_uses_kathayati_notification_api(monkeypatch):
     otp = "482631"
     calls = []

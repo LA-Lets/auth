@@ -268,6 +268,10 @@ class AuthService:
         user = _get_user_by_public_id(db, user_id)
         return _identity(user) if user else None
 
+    def list_identities(self, db) -> list[Identity]:
+        users = db.query(User).order_by(User.user_id).all()
+        return [_identity(user) for user in users]
+
     def change_password(self, db, user_id: UUID | str, current_password: str, new_password: str) -> None:
         user = _get_user_by_public_id(db, user_id)
         if not user:

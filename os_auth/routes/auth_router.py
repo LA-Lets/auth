@@ -2,7 +2,13 @@ from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from os_auth.core.database import get_db
-from os_auth.shcema.auth_shcema import LoginRequest, PasswordChangeRequest, RegisterIn, TokenOut
+from os_auth.shcema.auth_shcema import (
+    LoginRequest,
+    PasswordChangeRequest,
+    RegisterIn,
+    TokenOut,
+    UserOut,
+)
 from os_auth.services.auth_services import AuthError, auth_service
 from os_auth.services.otp_services import EmailDeliveryError, issue_email_otp
 from os_auth.utils.cookies import (
@@ -83,3 +89,11 @@ def change_password(
         )
     except AuthError as error:
         raise _http_error(error)
+
+
+@router.get("/users", response_model=list[UserOut])
+def list_users(
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    return auth_service.list_identities(db)

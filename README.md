@@ -119,6 +119,7 @@ The existing `/auth` routes remain available for independent module development:
 - `POST /auth/reset-password`
 - `POST /auth/verify-email`
 - `POST /auth/resend-otp`
+- `GET /auth/users` (requires a valid bearer token; includes inactive accounts and returns only `user_id`, `username`, and `email`)
 
 Refresh tokens are HttpOnly cookies. `COOKIE_SECURE`, `CROSS_SITE`, and `REFRESH_TOKEN_EXPIRE_DAYS` control cookie behavior and lifetime.
 
