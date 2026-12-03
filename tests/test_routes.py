@@ -1,3 +1,4 @@
+import json
 import os
 from uuid import uuid4
 
@@ -88,12 +89,78 @@ def test_acm_denies_auth_routes_without_permission(
 async def test_acm_unavailable_fails_closed(monkeypatch):
     from fastapi import HTTPException
 
-    monkeypatch.delenv("ACM_DATABASE_URL", raising=False)
+    monkeypatch.delenv("ACM_AUTHORIZATION_URL", raising=False)
+    monkeypatch.delenv("ACM_AUTHORIZATION_TOKEN", raising=False)
 
     with pytest.raises(HTTPException) as error:
         await acm_utils.check_acm_permission(uuid4(), "auth.users.list")
 
     assert error.value.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_acm_permission_uses_configured_http_service(monkeypatch):
+    monkeypatch.setenv("ACM_AUTHORIZATION_URL", "https://acm.example.com")
+    monkeypatch.setenv("ACM_AUTHORIZATION_TOKEN", "test-service-token")
+    user_id = uuid4()
+    requests = []
+
+    def allow_request(url, token, requested_user_id, permission):
+        requests.append((url, token, requested_user_id, permission))
+        return True
+
+    monkeypatch.setattr(acm_utils, "_request_acm_permission", allow_request)
+
+    allowed = await acm_utils.check_acm_permission(user_id, "auth.users.list")
+
+    assert allowed is True
+    assert requests == [
+        ("https://acm.example.com", "test-service-token", user_id, "auth.users.list")
+    ]
+
+
+def test_acm_http_request_uses_internal_service_contract(monkeypatch):
+    user_id = uuid4()
+    request_data = {}
+
+    class FakeResponse:
+        status = 200
+
+        def read(self, limit):
+            return b'{"allowed":true}'
+
+    class FakeConnection:
+        def __init__(self, host, port, timeout):
+            request_data["connection"] = (host, port, timeout)
+
+        def request(self, method, path, *, body, headers):
+            request_data["request"] = (method, path, body, headers)
+
+        def getresponse(self):
+            return FakeResponse()
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(acm_utils.http.client, "HTTPSConnection", FakeConnection)
+
+    allowed = acm_utils._request_acm_permission(
+        "https://acm.example.com",
+        "test-service-token",
+        user_id,
+        "auth.users.list",
+    )
+
+    assert allowed is True
+    assert request_data["connection"] == ("acm.example.com", None, 5)
+    method, path, body, headers = request_data["request"]
+    assert method == "POST"
+    assert path == "/access-control/authorization/check"
+    assert json.loads(body) == {
+        "user_id": str(user_id),
+        "permission": "auth.users.list",
+    }
+    assert headers["X-ACM-Authorization-Token"] == "test-service-token"
 
 
 def test_acm_grant_allows_user_listing(monkeypatch):

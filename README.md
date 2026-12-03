@@ -56,6 +56,8 @@ For production, set PEM values through secret management, with newline character
 ```bash
 export APP_ENV=production
 export AUTH_DATABASE_URL="postgresql+psycopg://user:password@localhost:5432/auth"
+export ACM_AUTHORIZATION_URL="https://acm.example.com"
+export ACM_AUTHORIZATION_TOKEN="<shared-random-service-secret>"
 export JWT_PRIVATE_KEY="$(cat private-key.pem)"
 export JWT_PUBLIC_KEY="$(cat public-key.pem)"
 export JWT_ISSUER="la-lets.auth"
@@ -122,8 +124,11 @@ The `/auth` API exposes these routes:
 - `GET /auth/users` (requires a bearer token with the ACM permission `auth.users.list`; includes inactive accounts and returns only `user_id`, `username`, and `email`)
 
 Refresh tokens are HttpOnly cookies. `COOKIE_SECURE`, `CROSS_SITE`, and `REFRESH_TOKEN_EXPIRE_DAYS` control cookie behavior and lifetime.
-Registration and user listing require ACM to be installed and configured with
-`ACM_DATABASE_URL`; they fail closed with `503` when ACM is unavailable.
+Registration and user listing require `ACM_AUTHORIZATION_URL` (the ACM base
+URL) and `ACM_AUTHORIZATION_TOKEN` in Auth. Configure the same service token
+in ACM. Auth calls ACM's protected authorization endpoint over HTTPS; it does
+not require the ACM package or direct database access. These routes fail
+closed with `503` when ACM is unavailable.
 Synchronize the permissions declared in
 [`os_auth/integration/acm_permissions.py`](./os_auth/integration/acm_permissions.py)
 for the Auth service, then assign them to the appropriate ACM roles.
