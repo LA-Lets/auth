@@ -16,6 +16,7 @@ from os_auth.utils.cookies import (
     clear_refresh_cookie,
     set_refresh_cookie,
 )
+from os_auth.utils.acm import require_acm_permission
 from os_auth.utils.deps import get_current_user
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -26,7 +27,11 @@ def _http_error(error: AuthError) -> HTTPException:
     return HTTPException(error.status_code, error.message)
 
 @router.post("/register", status_code=201)
-def register(data: RegisterIn, db=Depends(get_db)):
+def register(
+    data: RegisterIn,
+    db=Depends(get_db),
+    _current_user: dict = Depends(require_acm_permission("auth.users.register")),
+):
     try:
         identity = auth_service.register_user(db, str(data.email), data.full_name, data.password)
         issue_email_otp(db, identity.user_id)
@@ -94,6 +99,6 @@ def change_password(
 @router.get("/users", response_model=list[UserOut])
 def list_users(
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
+    _current_user: dict = Depends(require_acm_permission("auth.users.list")),
 ):
     return auth_service.list_identities(db)

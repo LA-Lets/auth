@@ -110,18 +110,26 @@ production so schema changes remain explicit.
 
 ## HTTP API
 
-The existing `/auth` routes remain available for independent module development:
+The `/auth` API exposes these routes:
 
-- `POST /auth/register`
+- `POST /auth/register` (requires a bearer token with the ACM permission `auth.users.register`)
 - `POST /auth/login`
 - `POST /auth/refresh`
 - `POST /auth/logout`
 - `POST /auth/reset-password`
 - `POST /auth/verify-email`
 - `POST /auth/resend-otp`
-- `GET /auth/users` (requires a valid bearer token; includes inactive accounts and returns only `user_id`, `username`, and `email`)
+- `GET /auth/users` (requires a bearer token with the ACM permission `auth.users.list`; includes inactive accounts and returns only `user_id`, `username`, and `email`)
 
 Refresh tokens are HttpOnly cookies. `COOKIE_SECURE`, `CROSS_SITE`, and `REFRESH_TOKEN_EXPIRE_DAYS` control cookie behavior and lifetime.
+Registration and user listing require ACM to be installed and configured with
+`ACM_DATABASE_URL`; they fail closed with `503` when ACM is unavailable.
+Synchronize the permissions declared in
+[`os_auth/integration/acm_permissions.py`](./os_auth/integration/acm_permissions.py)
+for the Auth service, then assign them to the appropriate ACM roles.
+Registration requires an existing authenticated user authorized to create
+accounts. Login, refresh, logout, and email-verification routes remain usable
+without an ACM role.
 
 ## OTP email delivery
 
