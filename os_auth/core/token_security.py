@@ -11,7 +11,6 @@ from os_auth.core.config import (
     JWT_ISSUER,
     JWT_PRIVATE_KEY,
     JWT_PUBLIC_KEY,
-    REFRESH_TOKEN_EXPIRE_DAYS,
 )
 
 
@@ -37,9 +36,6 @@ def create_access_token(user_id: UUID | str) -> str:
         JWT_PRIVATE_KEY,
         algorithm=JWT_ALGORITHM,
     )
-
-def create_refresh_token() -> str:
-    return secrets.token_urlsafe(64)
 
 def decode_access_token(token: str) -> dict:
     if not JWT_PUBLIC_KEY:

@@ -7,9 +7,9 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import func
 
+from os_auth.core.config import REFRESH_TOKEN_EXPIRE_DAYS
 from os_auth.core.password_security import hash_password, password_needs_rehash, verify_password
 from os_auth.core.token_security import (
-    REFRESH_TOKEN_EXPIRE_DAYS,
     create_access_token,
     decode_access_token,
     hash_refresh_token,

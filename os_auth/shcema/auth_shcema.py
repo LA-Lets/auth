@@ -30,7 +30,3 @@ class UserOut(BaseModel):
     user_id: UUID
     username: str
     email: EmailStr
-
-
-class LoginOut(TokenOut):
-    user: UserOut
