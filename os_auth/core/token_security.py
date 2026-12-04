@@ -1,9 +1,10 @@
 import hashlib
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import jwt
+
 from os_auth.core.config import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
     JWT_ALGORITHM,
@@ -18,7 +19,7 @@ def create_access_token(user_id: UUID | str) -> str:
     if not JWT_PRIVATE_KEY:
         raise RuntimeError("JWT_PRIVATE_KEY is not configured")
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     payload = {
         "sub": str(user_id),
@@ -26,9 +27,7 @@ def create_access_token(user_id: UUID | str) -> str:
         "aud": JWT_AUDIENCE,
         "iat": now,
         "jti": str(uuid4()),
-        "exp": now + timedelta(
-            minutes=ACCESS_TOKEN_EXPIRE_MINUTES
-        ),
+        "exp": now + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
     }
 
     return jwt.encode(
@@ -36,6 +35,7 @@ def create_access_token(user_id: UUID | str) -> str:
         JWT_PRIVATE_KEY,
         algorithm=JWT_ALGORITHM,
     )
+
 
 def decode_access_token(token: str) -> dict:
     if not JWT_PUBLIC_KEY:
@@ -49,11 +49,11 @@ def decode_access_token(token: str) -> dict:
         options={"require": ["sub", "iss", "aud", "iat", "exp", "jti"]},
     )
 
+
 def new_refresh_token() -> tuple[str, str]:
     raw = secrets.token_urlsafe(48)
     return raw, hashlib.sha256(raw.encode()).hexdigest()
 
+
 def hash_refresh_token(token: str) -> str:
-    return hashlib.sha256(
-        token.encode("utf-8")
-    ).hexdigest()
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()

@@ -1,6 +1,5 @@
 import os
 import uuid
-
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -10,6 +9,8 @@ from os_auth.core.config import AUTO_CREATE_TABLES
 from os_auth.core.database import Base, engine
 from os_auth.routes.auth_router import (
     router as auth_router,
+)
+from os_auth.routes.auth_router import (
     session_router,
 )
 from os_auth.routes.otp_routes import router as otp_router
@@ -30,9 +31,7 @@ app = FastAPI(
 
 
 allowed_origins = [
-    origin.strip()
-    for origin in os.getenv("ALLOWED_ORIGINS", "").split(",")
-    if origin.strip()
+    origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", "").split(",") if origin.strip()
 ]
 
 if not allowed_origins and os.getenv("APP_ENV") != "production":
@@ -55,9 +54,7 @@ app.add_middleware(
 
 @app.middleware("http")
 async def attach_request_id(request: Request, call_next):
-    request_id = request.headers.get(
-        "x-request-id", str(uuid.uuid4())
-    )
+    request_id = request.headers.get("x-request-id", str(uuid.uuid4()))
 
     request.state.request_id = request_id
 

@@ -4,6 +4,7 @@ from sqlalchemy import Boolean, Column, DateTime, Integer, String, Uuid, func
 
 from os_auth.core.database import Base
 
+
 class User(Base):
     __tablename__ = "users"
 
@@ -17,7 +18,9 @@ class User(Base):
 
     is_active = Column(Boolean, nullable=False, default=True)
     is_verified = Column(Boolean, nullable=False, default=False)
-    verification_provenance = Column(String(64), nullable=False, default="otp", server_default="otp")
+    verification_provenance = Column(
+        String(64), nullable=False, default="otp", server_default="otp"
+    )
     verification_reason = Column(String(255), nullable=True)
     verified_by = Column(String(255), nullable=True)
     verified_at = Column(DateTime(timezone=True), nullable=True)

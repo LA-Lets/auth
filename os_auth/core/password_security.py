@@ -1,7 +1,6 @@
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 
-
 password_hasher = PasswordHasher()
 
 

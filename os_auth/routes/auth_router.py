@@ -2,6 +2,8 @@ from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from os_auth.core.database import get_db
+from os_auth.services.auth_services import AuthError, auth_service
+from os_auth.services.otp_services import EmailDeliveryError, issue_email_otp
 from os_auth.shcema.auth_shcema import (
     LoginRequest,
     PasswordChangeRequest,
@@ -9,14 +11,12 @@ from os_auth.shcema.auth_shcema import (
     TokenOut,
     UserOut,
 )
-from os_auth.services.auth_services import AuthError, auth_service
-from os_auth.services.otp_services import EmailDeliveryError, issue_email_otp
+from os_auth.utils.acm import require_acm_permission
 from os_auth.utils.cookies import (
     COOKIE_NAME,
     clear_refresh_cookie,
     set_refresh_cookie,
 )
-from os_auth.utils.acm import require_acm_permission
 from os_auth.utils.deps import get_current_user
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -25,6 +25,7 @@ session_router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 def _http_error(error: AuthError) -> HTTPException:
     return HTTPException(error.status_code, error.message)
+
 
 @router.post("/register", status_code=201)
 def register(
@@ -36,7 +37,7 @@ def register(
         identity = auth_service.register_user(db, str(data.email), data.full_name, data.password)
         issue_email_otp(db, identity.user_id)
     except AuthError as error:
-        raise _http_error(error)
+        raise _http_error(error) from error
     except EmailDeliveryError:
         raise HTTPException(503, "Verification email could not be delivered.") from None
     return {"message": "Account created. Check your email for the verification code."}
@@ -47,7 +48,7 @@ def login_route(body: LoginRequest, response: Response, db=Depends(get_db)):
     try:
         tokens = auth_service.authenticate_user(db, str(body.email), body.password)
     except AuthError as error:
-        raise _http_error(error)
+        raise _http_error(error) from error
     set_refresh_cookie(response, tokens.refresh_token)
     return {"access_token": tokens.access_token, "token_type": "bearer"}
 
@@ -63,7 +64,7 @@ def refresh_route(
     try:
         tokens = auth_service.refresh_session(db, refresh_token)
     except AuthError as error:
-        raise _http_error(error)
+        raise _http_error(error) from error
     set_refresh_cookie(response, tokens.refresh_token)
     return {"access_token": tokens.access_token, "token_type": "bearer"}
 
@@ -93,7 +94,7 @@ def change_password(
             payload.new_password,
         )
     except AuthError as error:
-        raise _http_error(error)
+        raise _http_error(error) from error
 
 
 @router.get("/users", response_model=list[UserOut])

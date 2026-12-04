@@ -43,10 +43,14 @@ if APP_ENV != "production" and not JWT_PRIVATE_KEY and not JWT_PUBLIC_KEY:
         serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption(),
     ).decode()
-    JWT_PUBLIC_KEY = _development_private_key.public_key().public_bytes(
-        serialization.Encoding.PEM,
-        serialization.PublicFormat.SubjectPublicKeyInfo,
-    ).decode()
+    JWT_PUBLIC_KEY = (
+        _development_private_key.public_key()
+        .public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        .decode()
+    )
 
 if APP_ENV == "production" and (not JWT_PRIVATE_KEY or not JWT_PUBLIC_KEY or not OTP_SECRET):
     raise RuntimeError("JWT_PRIVATE_KEY, JWT_PUBLIC_KEY and OTP_SECRET must be set in production")
@@ -60,7 +64,10 @@ REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
 DB_POOL_RECYCLE_SECONDS = int(os.getenv("DB_POOL_RECYCLE_SECONDS", "300"))
 CROSS_SITE = os.getenv("CROSS_SITE", "false").lower() == "true"
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true").lower() == "true"
-AUTO_CREATE_TABLES = os.getenv(
-    "AUTO_CREATE_TABLES",
-    "false" if APP_ENV == "production" else "true",
-).lower() == "true"
+AUTO_CREATE_TABLES = (
+    os.getenv(
+        "AUTO_CREATE_TABLES",
+        "false" if APP_ENV == "production" else "true",
+    ).lower()
+    == "true"
+)

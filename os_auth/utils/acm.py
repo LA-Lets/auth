@@ -81,15 +81,11 @@ def _request_acm_permission(
             timeout=_REQUEST_TIMEOUT_SECONDS,
         )
     else:
-        raise ACMAuthorizationUnavailable(
-            "ACM authorization URL must use HTTPS."
-        )
+        raise ACMAuthorizationUnavailable("ACM authorization URL must use HTTPS.")
 
     base_path = parsed_url.path.rstrip("/")
     endpoint = f"{base_path}{_AUTHORIZATION_PATH}"
-    request_body = json.dumps(
-        {"user_id": str(user_id), "permission": permission}
-    ).encode("utf-8")
+    request_body = json.dumps({"user_id": str(user_id), "permission": permission}).encode("utf-8")
     try:
         connection.request(
             "POST",
@@ -103,14 +99,10 @@ def _request_acm_permission(
         )
         response = connection.getresponse()
         if response.status != status.HTTP_200_OK:
-            raise ACMAuthorizationUnavailable(
-                f"ACM authorization returned HTTP {response.status}."
-            )
+            raise ACMAuthorizationUnavailable(f"ACM authorization returned HTTP {response.status}.")
         response_body = response.read(_MAX_RESPONSE_BYTES + 1)
         if len(response_body) > _MAX_RESPONSE_BYTES:
-            raise ACMAuthorizationUnavailable(
-                "ACM authorization returned an oversized response."
-            )
+            raise ACMAuthorizationUnavailable("ACM authorization returned an oversized response.")
     except (OSError, http.client.HTTPException) as error:
         raise ACMAuthorizationUnavailable(
             "Could not reach the ACM authorization service."
@@ -127,9 +119,7 @@ def _request_acm_permission(
 
     allowed = result.get("allowed") if isinstance(result, dict) else None
     if not isinstance(allowed, bool):
-        raise ACMAuthorizationUnavailable(
-            "ACM authorization returned an invalid response."
-        )
+        raise ACMAuthorizationUnavailable("ACM authorization returned an invalid response.")
     return allowed
 
 

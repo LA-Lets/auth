@@ -1,8 +1,7 @@
-
-
 from uuid import uuid4
 
 from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, func
+
 from os_auth.core.database import Base
 
 

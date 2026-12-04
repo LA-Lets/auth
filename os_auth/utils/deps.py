@@ -10,20 +10,21 @@ from os_auth.services.auth_services import auth_service
 
 bearer = HTTPBearer()
 
+
 def get_current_user(
     creds: HTTPAuthorizationCredentials = Depends(bearer),
     db=Depends(get_db),
 ):
     try:
         payload = decode_access_token(creds.credentials)
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(401, "Token expired")
-    except jwt.PyJWTError:
-        raise HTTPException(401, "Invalid token")
+    except jwt.ExpiredSignatureError as error:
+        raise HTTPException(401, "Token expired") from error
+    except jwt.PyJWTError as error:
+        raise HTTPException(401, "Invalid token") from error
     try:
         user_id = UUID(payload["sub"])
-    except (KeyError, ValueError):
-        raise HTTPException(401, "Invalid token")
+    except (KeyError, ValueError) as error:
+        raise HTTPException(401, "Invalid token") from error
     identity = auth_service.get_identity(db, user_id)
     if not identity or not identity.is_active:
         raise HTTPException(401, "Invalid token")

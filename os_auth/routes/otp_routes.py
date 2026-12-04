@@ -20,10 +20,12 @@ class VerifyEmailIn(BaseModel):
 class ResendIn(BaseModel):
     email: EmailStr
 
+
 @router.post("/verify-email")
 async def verify_email(data: VerifyEmailIn, db=Depends(get_db)):
     verify_email_otp(db, str(data.email), data.otp)
     return {"message": "Email verified"}
+
 
 @router.post("/resend-otp")
 def resend_otp(data: ResendIn, db=Depends(get_db)):

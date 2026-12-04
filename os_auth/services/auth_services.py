@@ -1,7 +1,7 @@
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
 import hmac
 import os
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -88,10 +88,12 @@ class LegacyOwnerAttestedVerificationContext:
         operator_credential: str,
     ) -> "LegacyOwnerAttestedVerificationContext":
         expected = os.getenv("LEGACY_OWNER_ATTESTATION_SECRET")
-        if not expected or not operator_credential or not hmac.compare_digest(operator_credential, expected):
-            raise PermissionError(
-                "Trusted migration attestation is not configured or authorized."
-            )
+        if (
+            not expected
+            or not operator_credential
+            or not hmac.compare_digest(operator_credential, expected)
+        ):
+            raise PermissionError("Trusted migration attestation is not configured or authorized.")
         if not actor or not reason:
             raise ValueError("Legacy verification requires a trusted actor and reason.")
         return cls(
@@ -128,11 +130,7 @@ class AuthService:
 
     def find_users_by_normalized_email(self, db, email: str) -> list[User]:
         normalized_email = _normalize_email(email)
-        return (
-            db.query(User)
-            .filter(func.lower(func.trim(User.email)) == normalized_email)
-            .all()
-        )
+        return db.query(User).filter(func.lower(func.trim(User.email)) == normalized_email).all()
 
     def create_legacy_identity(
         self,
@@ -206,7 +204,8 @@ class AuthService:
         normalized_email = _normalize_email(email)
         if self.find_users_by_normalized_email(db, normalized_email):
             raise AuthError(
-                "Existing Auth identities require an explicit UUID mapping; email matching is insufficient."
+                "Existing Auth identities require an explicit UUID mapping; "
+                "email matching is insufficient."
             )
 
         if not normalized_email:
@@ -234,7 +233,7 @@ class AuthService:
     ) -> bool:
         if not password or not legacy_hash:
             return False
-       
+
         user = _get_user_by_public_id(db, user_id)
         if not user:
             raise AuthError("User not found")
@@ -272,7 +271,9 @@ class AuthService:
         users = db.query(User).order_by(User.user_id).all()
         return [_identity(user) for user in users]
 
-    def change_password(self, db, user_id: UUID | str, current_password: str, new_password: str) -> None:
+    def change_password(
+        self, db, user_id: UUID | str, current_password: str, new_password: str
+    ) -> None:
         user = _get_user_by_public_id(db, user_id)
         if not user:
             raise AuthError("User not found")
@@ -300,6 +301,7 @@ class AuthService:
         db.delete(user)
         db.commit()
 
+
 auth_service = AuthService()
 
 
@@ -311,7 +313,9 @@ def _validate_legacy_verification_context(
     verification_context: LegacyOwnerAttestedVerificationContext,
 ) -> None:
     if not isinstance(verification_context, LegacyOwnerAttestedVerificationContext):
-        raise PermissionError("Only the trusted migration service may issue legacy owner attestation.")
+        raise PermissionError(
+            "Only the trusted migration service may issue legacy owner attestation."
+        )
     if verification_context.provenance != "legacy_owner_attested":
         raise PermissionError("Legacy owner attestation provenance is invalid.")
     expected = os.getenv("LEGACY_OWNER_ATTESTATION_SECRET")
@@ -359,9 +363,12 @@ def _issue_tokens(db, user: User, family_id: str) -> TokenPair:
 
 
 def _refresh(db, raw_token: str) -> TokenPair:
-    row = db.query(RefreshToken).filter_by(
-        token_hash=hash_refresh_token(raw_token)
-    ).with_for_update().first()
+    row = (
+        db.query(RefreshToken)
+        .filter_by(token_hash=hash_refresh_token(raw_token))
+        .with_for_update()
+        .first()
+    )
     if not row:
         raise SessionInvalid()
     if row.revoked_at:
@@ -369,7 +376,7 @@ def _refresh(db, raw_token: str) -> TokenPair:
         raise SessionInvalid()
     expires_at = row.expires_at
     if expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=timezone.utc)
+        expires_at = expires_at.replace(tzinfo=UTC)
     if expires_at <= now():
         row.revoked_at = now()
         db.commit()
@@ -427,4 +434,4 @@ def _identity(user: User) -> Identity:
 
 
 def now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
