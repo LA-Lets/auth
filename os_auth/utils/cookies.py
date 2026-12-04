@@ -9,8 +9,8 @@ def set_refresh_cookie(response, raw_token: str):
         httponly=True,
         secure=COOKIE_SECURE,
         samesite="none" if CROSS_SITE else "lax",
-        path="/auth",         
+        path="/",
     )
 
 def clear_refresh_cookie(response):
-    response.delete_cookie(COOKIE_NAME, path="/auth")
+    response.delete_cookie(COOKIE_NAME, path="/")
