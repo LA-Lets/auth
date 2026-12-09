@@ -55,7 +55,7 @@ def login_route(body: LoginRequest, response: Response, db=Depends(get_db)):
             "login failed email=%s status=%s detail=%s",
             body.email,
             error.status_code,
-            error.detail,
+            str(error),
         )
         raise _http_error(error) from error
     set_refresh_cookie(response, tokens.refresh_token)
