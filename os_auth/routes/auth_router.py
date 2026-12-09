@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
@@ -21,6 +23,7 @@ from os_auth.utils.deps import get_current_user
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 session_router = APIRouter(prefix="/auth", tags=["Authentication"])
+logger = logging.getLogger("os_auth.login")
 
 
 def _http_error(error: AuthError) -> HTTPException:
@@ -48,6 +51,12 @@ def login_route(body: LoginRequest, response: Response, db=Depends(get_db)):
     try:
         tokens = auth_service.authenticate_user(db, str(body.email), body.password)
     except AuthError as error:
+        logger.warning(
+            "login failed email=%s status=%s detail=%s",
+            body.email,
+            error.status_code,
+            error.detail,
+        )
         raise _http_error(error) from error
     set_refresh_cookie(response, tokens.refresh_token)
     return {"access_token": tokens.access_token, "token_type": "bearer"}

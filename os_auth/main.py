@@ -3,7 +3,9 @@ import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from os_auth.core.config import AUTO_CREATE_TABLES
 from os_auth.core.database import Base, engine
@@ -35,7 +37,7 @@ allowed_origins = [
 ]
 
 if not allowed_origins and os.getenv("APP_ENV") != "production":
-    allowed_origins = ["http://localhost:3000"]
+    allowed_origins = ["http://localhost:3000","http://localhost:5173"]
 
 
 app.add_middleware(
@@ -62,6 +64,22 @@ async def attach_request_id(request: Request, call_next):
     response.headers["x-request-id"] = request_id
 
     return response
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(_request: Request, exc: RequestValidationError):
+    errors = exc.errors()
+    for err in errors:
+        if err.get("type") == "json_invalid":
+            reason = err.get("ctx", {}).get("error", "malformed JSON")
+            return JSONResponse(
+                status_code=422,
+                content={
+                    "detail": f"Invalid JSON in request body ({reason}). Escape backslashes as \\\\ and quotes as \\\".",
+                    "errors": errors,
+                },
+            )
+    return JSONResponse(status_code=422, content={"detail": errors})
 
 
 app.include_router(auth_router)
