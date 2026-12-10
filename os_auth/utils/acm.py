@@ -70,10 +70,9 @@ def _request_acm_permission(
             port=port,
             timeout=_REQUEST_TIMEOUT_SECONDS,
         )
-    elif (
-        parsed_url.scheme == "http"
-        and os.getenv("APP_ENV", "").strip().lower() != "production"
-        and parsed_url.hostname in {"localhost", "127.0.0.1", "::1"}
+    elif parsed_url.scheme == "http" and (
+        parsed_url.hostname in {"localhost", "127.0.0.1", "::1"}
+        or "." not in parsed_url.hostname
     ):
         connection = http.client.HTTPConnection(
             parsed_url.hostname,
