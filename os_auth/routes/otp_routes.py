@@ -6,6 +6,8 @@ from os_auth.services.auth_services import get_user_by_email
 from os_auth.services.otp_services import (
     EmailDeliveryError,
     issue_email_otp,
+    issue_password_reset_otp,
+    reset_password_with_otp,
     verify_email_otp,
 )
 
@@ -19,6 +21,12 @@ class VerifyEmailIn(BaseModel):
 
 class ResendIn(BaseModel):
     email: EmailStr
+
+
+class PasswordResetConfirmIn(BaseModel):
+    email: EmailStr
+    otp: str = Field(min_length=6, max_length=6)
+    new_password: str = Field(min_length=8, max_length=128)
 
 
 @router.post("/verify-email")
@@ -39,3 +47,23 @@ def resend_otp(data: ResendIn, db=Depends(get_db)):
                 "Verification email could not be delivered.",
             ) from None
     return {"message": "If the account exists, a new code was sent."}
+
+
+@router.post("/password-reset/request")
+def request_password_reset(data: ResendIn, db=Depends(get_db)):
+    user = get_user_by_email(db, str(data.email))
+    if user and user.is_active:
+        try:
+            issue_password_reset_otp(db, user.user_id)
+        except EmailDeliveryError:
+            raise HTTPException(
+                503,
+                "Password reset email could not be delivered.",
+            ) from None
+    return {"message": "If the account exists, a password reset code was sent."}
+
+
+@router.post("/password-reset/confirm")
+def confirm_password_reset(data: PasswordResetConfirmIn, db=Depends(get_db)):
+    reset_password_with_otp(db, str(data.email), data.otp, data.new_password)
+    return {"message": "Password updated"}

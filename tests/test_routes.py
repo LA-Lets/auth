@@ -179,3 +179,85 @@ def test_acm_grant_allows_user_listing(monkeypatch):
 
     assert response.status_code == 200
     assert response.json() == []
+
+
+def test_password_reset_via_otp(monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+    from os_auth.core.database import Base
+    from os_auth.models.users import User
+    from os_auth.routes import otp_routes
+    from os_auth.services import otp_services
+    from os_auth.services.auth_services import AuthError, AuthService
+
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+
+    sent = []
+    monkeypatch.setattr(
+        otp_services,
+        "_send_otp_email",
+        lambda email, otp, *, template: sent.append((email, otp, template)),
+    )
+
+    with SessionLocal() as db:
+        identity = AuthService().register_user(db, "reset@example.com", "resetuser", "OldPassword123")
+        user = db.query(User).filter(User.user_id == identity.user_id).one()
+        user.is_verified = True
+        db.commit()
+        tokens = AuthService().authenticate_user(db, "reset@example.com", "OldPassword123")
+
+    test_app = FastAPI()
+    test_app.include_router(otp_routes.router)
+
+    def override_db():
+        with SessionLocal() as db:
+            yield db
+
+    test_app.dependency_overrides[get_db] = override_db
+    client = TestClient(test_app)
+
+    # Request reset OTP
+    req_resp = client.post("/auth/password-reset/request", json={"email": "reset@example.com"})
+    assert req_resp.status_code == 200
+    assert len(sent) == 1
+    assert sent[0][0] == "reset@example.com"
+    assert sent[0][2] == "auth-password-reset"
+    otp = sent[0][1]
+
+    # Wrong OTP fails
+    bad_resp = client.post(
+        "/auth/password-reset/confirm",
+        json={"email": "reset@example.com", "otp": "000000", "new_password": "NewPassword123"},
+    )
+    assert bad_resp.status_code == 400
+
+    # Valid OTP resets password and revokes old refresh token
+    ok_resp = client.post(
+        "/auth/password-reset/confirm",
+        json={"email": "reset@example.com", "otp": otp, "new_password": "NewPassword123"},
+    )
+    assert ok_resp.status_code == 200
+
+    with SessionLocal() as db:
+        # Old password fails, new password succeeds, old refresh token revoked
+        try:
+            AuthService().authenticate_user(db, "reset@example.com", "OldPassword123")
+            raise AssertionError("Expected old password to fail")
+        except AuthError:
+            pass
+        new_tokens = AuthService().authenticate_user(db, "reset@example.com", "NewPassword123")
+        assert new_tokens.access_token
+        try:
+            AuthService().refresh_session(db, tokens.refresh_token)
+            raise AssertionError("Expected old refresh token to be revoked")
+        except AuthError:
+            pass
+
+    engine.dispose()

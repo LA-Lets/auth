@@ -5,8 +5,10 @@ import kathayati
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
+from os_auth.core.password_security import hash_password
 from os_auth.models.otp import EmailOTP
 from os_auth.models.users import User
+from os_auth.services.auth_services import _revoke_all_sessions
 from os_auth.utils.otp import generate_otp, hash_otp, verify_otp_hash
 
 OTP_TTL = timedelta(minutes=10)
@@ -18,10 +20,10 @@ class EmailDeliveryError(Exception):
     """Raised when an OTP notification cannot be queued."""
 
 
-def send_otp_verifie_email(email: str, otp: str) -> None:
+def _send_otp_email(email: str, otp: str, *, template: str) -> None:
     try:
         kathayati.notify(
-            template="auth-email-verification",
+            template=template,
             channel="resend",
             recipient=email,
             data={"otp": otp},
@@ -31,7 +33,11 @@ def send_otp_verifie_email(email: str, otp: str) -> None:
         raise EmailDeliveryError("OTP notification could not be queued.") from None
 
 
-def issue_email_otp(db, user_id):
+def send_otp_verifie_email(email: str, otp: str) -> None:
+    _send_otp_email(email, otp, template="auth-email-verification")
+
+
+def _issue_otp(db, user_id, *, purpose: str, sender) -> None:
     user = db.query(User).filter(User.user_id == UUID(str(user_id))).first()
     if not user:
         raise HTTPException(404, "User not found")
@@ -41,7 +47,7 @@ def issue_email_otp(db, user_id):
         db.query(EmailOTP)
         .filter(
             EmailOTP.user_id == user.id,
-            EmailOTP.purpose == "verify_email",
+            EmailOTP.purpose == purpose,
         )
         .order_by(EmailOTP.created_at.desc())
         .first()
@@ -50,30 +56,37 @@ def issue_email_otp(db, user_id):
     if last_created_at and now - last_created_at < RESEND_COOLDOWN:
         raise HTTPException(429, "Please wait before requesting another code")
 
-    # invalidate older codes
+    # invalidate older codes for this purpose
     db.query(EmailOTP).filter(
         EmailOTP.user_id == user.id,
+        EmailOTP.purpose == purpose,
         EmailOTP.used.is_(False),
     ).update({"used": True})
 
     otp = generate_otp()
-    db.add(EmailOTP(user_id=user.id, otp_hash=hash_otp(otp), expires_at=now + OTP_TTL))
+    db.add(
+        EmailOTP(
+            user_id=user.id,
+            otp_hash=hash_otp(otp),
+            purpose=purpose,
+            expires_at=now + OTP_TTL,
+        )
+    )
     db.commit()
 
-    send_otp_verifie_email(user.email, otp)
+    sender(user.email, otp)
 
 
-def verify_email_otp(db, email: str, otp: str):
-    user = db.query(User).filter(User.email == email.lower()).first()
+def _consume_otp(db, email: str, otp: str, *, purpose: str) -> User:
+    user = db.query(User).filter(User.email == email.strip().lower()).first()
     if not user:
         raise HTTPException(400, "Invalid or expired code")
-    if user.is_verified:
-        return user
 
     rec = (
         db.query(EmailOTP)
         .filter(
             EmailOTP.user_id == user.id,
+            EmailOTP.purpose == purpose,
             EmailOTP.used.is_(False),
         )
         .order_by(EmailOTP.created_at.desc())
@@ -89,11 +102,47 @@ def verify_email_otp(db, email: str, otp: str):
         raise HTTPException(400, "Invalid or expired code")
 
     rec.used = True
+    return user
+
+
+def issue_email_otp(db, user_id):
+    _issue_otp(db, user_id, purpose="verify_email", sender=send_otp_verifie_email)
+
+
+def verify_email_otp(db, email: str, otp: str):
+    user = db.query(User).filter(User.email == email.strip().lower()).first()
+    if not user:
+        raise HTTPException(400, "Invalid or expired code")
+    if user.is_verified:
+        return user
+
+    user = _consume_otp(db, email, otp, purpose="verify_email")
     user.is_verified = True
     user.verification_provenance = "email_otp"
     user.verification_reason = "email_otp_verification"
     user.verified_by = "email_otp"
     user.verified_at = datetime.now(UTC)
+    db.commit()
+    return user
+
+
+def issue_password_reset_otp(db, user_id) -> None:
+    _issue_otp(
+        db,
+        user_id,
+        purpose="reset_password",
+        sender=lambda email, otp: _send_otp_email(email, otp, template="auth-password-reset"),
+    )
+
+
+def reset_password_with_otp(db, email: str, otp: str, new_password: str) -> User:
+    user = db.query(User).filter(User.email == email.strip().lower()).first()
+    if not user or not user.is_active:
+        raise HTTPException(400, "Invalid or expired code")
+
+    user = _consume_otp(db, email, otp, purpose="reset_password")
+    user.hashed_password = hash_password(new_password)
+    _revoke_all_sessions(db, user.id)
     db.commit()
     return user
 
