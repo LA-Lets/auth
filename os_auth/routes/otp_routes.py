@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 
@@ -12,6 +14,7 @@ from os_auth.services.otp_services import (
 )
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
+logger = logging.getLogger("os_auth.otp")
 
 
 class VerifyEmailIn(BaseModel):
@@ -38,9 +41,14 @@ async def verify_email(data: VerifyEmailIn, db=Depends(get_db)):
 @router.post("/resend-otp")
 def resend_otp(data: ResendIn, db=Depends(get_db)):
     user = get_user_by_email(db, str(data.email))
-    if user and not user.is_verified:
+    if not user:
+        logger.warning("resend-otp skipped email=%s reason=user_not_found", data.email)
+    elif user.is_verified:
+        logger.info("resend-otp skipped email=%s reason=already_verified", data.email)
+    else:
         try:
             issue_email_otp(db, user.user_id)
+            logger.info("resend-otp queued email=%s", data.email)
         except EmailDeliveryError:
             raise HTTPException(
                 503,
@@ -52,9 +60,14 @@ def resend_otp(data: ResendIn, db=Depends(get_db)):
 @router.post("/password-reset/request")
 def request_password_reset(data: ResendIn, db=Depends(get_db)):
     user = get_user_by_email(db, str(data.email))
-    if user and user.is_active:
+    if not user:
+        logger.warning("password-reset skipped email=%s reason=user_not_found", data.email)
+    elif not user.is_active:
+        logger.warning("password-reset skipped email=%s reason=account_disabled", data.email)
+    else:
         try:
             issue_password_reset_otp(db, user.user_id)
+            logger.info("password-reset queued email=%s", data.email)
         except EmailDeliveryError:
             raise HTTPException(
                 503,
