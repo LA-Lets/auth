@@ -119,23 +119,34 @@ class AuthService:
         normalized_email = _normalize_email(email)
         if get_user_by_email(db, normalized_email):
             raise AuthError("An account with this email already exists")
-        unique_username = self._unique_username(db, username)
-        user = User(
-            username=unique_username,
-            email=normalized_email,
-            hashed_password=hash_password(password),
-            is_verified=False,
-            is_active=True,
-            verification_provenance="pending_email_verification",
-        )
-        db.add(user)
-        try:
-            db.commit()
-        except IntegrityError as exc:
-            db.rollback()
-            raise AuthError("An account with this email or username already exists") from exc
-        db.refresh(user)
-        return _identity(user)
+
+        base_username = username.strip() or "user"
+        password_hash = hash_password(password)
+        for attempt in range(10):
+            candidate = (
+                self._unique_username(db, base_username)
+                if attempt == 0
+                else f"{base_username}-{uuid4().hex[:6]}"
+            )
+            user = User(
+                username=candidate,
+                email=normalized_email,
+                hashed_password=password_hash,
+                is_verified=False,
+                is_active=True,
+                verification_provenance="pending_email_verification",
+            )
+            db.add(user)
+            try:
+                db.commit()
+                db.refresh(user)
+                return _identity(user)
+            except IntegrityError as exc:
+                db.rollback()
+                if get_user_by_email(db, normalized_email):
+                    raise AuthError("An account with this email already exists") from exc
+                continue
+        raise AuthError("Could not allocate a unique username. Please retry.")
 
     def get_user_by_email(self, db, email: str):
         return get_user_by_email(db, email)
