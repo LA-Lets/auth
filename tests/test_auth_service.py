@@ -438,3 +438,15 @@ def test_legacy_identity_lookup_does_not_attest_existing_email_match():
     assert user.is_verified is False
     assert user.verification_provenance == "pending_email_verification"
     db.close()
+
+
+def test_register_disambiguates_duplicate_username():
+    db = Session()
+    service = AuthService()
+
+    first = service.register_user(db, "first@example.com", "Same Name", "a strong password")
+    second = service.register_user(db, "second@example.com", "Same Name", "a strong password")
+    assert first.username == "Same Name"
+    assert second.username.startswith("Same Name-")
+    assert second.username != first.username
+    db.close()

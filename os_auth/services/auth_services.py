@@ -6,6 +6,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 
 from os_auth.core.config import REFRESH_TOKEN_EXPIRE_DAYS
 from os_auth.core.password_security import hash_password, password_needs_rehash, verify_password
@@ -108,12 +109,19 @@ class LegacyOwnerAttestedVerificationContext:
 class AuthService:
     """Application-level identity API; HTTP adapters should call this class."""
 
+    def _unique_username(self, db, base_username: str) -> str:
+        candidate = base_username.strip() or "user"
+        while db.query(User.id).filter(User.username == candidate).first() is not None:
+            candidate = f"{base_username.strip() or 'user'}-{uuid4().hex[:6]}"
+        return candidate
+
     def register_user(self, db, email: str, username: str, password: str) -> Identity:
         normalized_email = _normalize_email(email)
         if get_user_by_email(db, normalized_email):
             raise AuthError("An account with this email already exists")
+        unique_username = self._unique_username(db, username)
         user = User(
-            username=username,
+            username=unique_username,
             email=normalized_email,
             hashed_password=hash_password(password),
             is_verified=False,
@@ -121,7 +129,11 @@ class AuthService:
             verification_provenance="pending_email_verification",
         )
         db.add(user)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise AuthError("An account with this email or username already exists") from exc
         db.refresh(user)
         return _identity(user)
 
