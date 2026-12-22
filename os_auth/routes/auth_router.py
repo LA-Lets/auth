@@ -1,6 +1,6 @@
 import logging
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
 from os_auth.core.database import get_db
@@ -20,6 +20,8 @@ from os_auth.utils.cookies import (
     set_refresh_cookie,
 )
 from os_auth.utils.deps import get_current_user
+from os_auth.utils.origin import require_trusted_origin
+from os_auth.utils.rate_limit import client_address, enforce, limiter, login_limits
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 session_router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -47,7 +49,11 @@ def register(
 
 
 @router.post("/login", response_model=TokenOut)
-def login_route(body: LoginRequest, response: Response, db=Depends(get_db)):
+def login_route(
+    body: LoginRequest, request: Request, response: Response, db=Depends(get_db)
+):
+    limits = login_limits(str(body.email), client_address(request))
+    enforce(limits, "Too many sign-in attempts. Try again later.")
     try:
         tokens = auth_service.authenticate_user(db, str(body.email), body.password)
     except AuthError as error:
@@ -58,11 +64,15 @@ def login_route(body: LoginRequest, response: Response, db=Depends(get_db)):
             str(error),
         )
         raise _http_error(error) from error
+    limiter.release(limits)
+    limiter.forget(limits[0].key)
     set_refresh_cookie(response, tokens.refresh_token)
     return {"access_token": tokens.access_token, "token_type": "bearer"}
 
 
-@session_router.post("/refresh", response_model=TokenOut)
+@session_router.post(
+    "/refresh", response_model=TokenOut, dependencies=[Depends(require_trusted_origin)]
+)
 def refresh_route(
     response: Response,
     db=Depends(get_db),
@@ -78,7 +88,9 @@ def refresh_route(
     return {"access_token": tokens.access_token, "token_type": "bearer"}
 
 
-@session_router.post("/logout", status_code=204)
+@session_router.post(
+    "/logout", status_code=204, dependencies=[Depends(require_trusted_origin)]
+)
 def logout_route(
     response: Response,
     db=Depends(get_db),

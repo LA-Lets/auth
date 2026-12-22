@@ -193,3 +193,10 @@ Run tests with:
 python -m pip install -e '.[test]'
 pytest -q
 ```
+
+## Deployment security settings
+
+- `ALLOWED_ORIGINS`: comma-separated websites that may call the API from a browser. `/auth/refresh` and `/auth/logout` refuse requests sent from any other website.
+- `FORWARDED_ALLOW_IPS`: proxies whose `X-Forwarded-For` header is believed. The container trusts Docker's private networks by default; set it to the gateway's address to narrow it. Login and code limits depend on this address being right.
+- Login and code limits are counted in memory, separately in each server process.
+- `.env` is never copied into the image. Supply settings through the environment or mount the file at `/app/.env`; values from the environment win.

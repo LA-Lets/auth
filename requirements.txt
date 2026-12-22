@@ -6,5 +6,5 @@ cryptography
 psycopg[binary]
 python-dotenv
 sqlalchemy
-uvicorn
+uvicorn>=0.31
 Kathayati @ git+https://github.com/slime306-sky/Kathayati.git@49217aa23c3f020ffc183967e2483885f8c78f1c

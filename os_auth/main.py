@@ -1,4 +1,3 @@
-import os
 import uuid
 from contextlib import asynccontextmanager
 
@@ -7,8 +6,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from os_auth.core.config import AUTO_CREATE_TABLES
+from os_auth.core.config import ALLOWED_ORIGINS, AUTO_CREATE_TABLES
 from os_auth.core.database import Base, engine
+from os_auth.core.log_redaction import install_notification_log_redaction
 from os_auth.routes.auth_router import (
     router as auth_router,
 )
@@ -32,17 +32,12 @@ app = FastAPI(
 )
 
 
-allowed_origins = [
-    origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", "").split(",") if origin.strip()
-]
-
-if not allowed_origins and os.getenv("APP_ENV") != "production":
-    allowed_origins = ["http://localhost:3000","http://localhost:5173"]
+install_notification_log_redaction()
 
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=allowed_origins,
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=[

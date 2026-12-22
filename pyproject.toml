@@ -18,7 +18,7 @@ dependencies = [
     "python-dotenv",
     "kathayati @ git+https://github.com/slime306-sky/Kathayati.git@49217aa23c3f020ffc183967e2483885f8c78f1c",
     "sqlalchemy",
-    "uvicorn",
+    "uvicorn>=0.31",
 ]
 
 [project.optional-dependencies]

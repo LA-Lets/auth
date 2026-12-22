@@ -8,7 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from os_auth.core.password_security import hash_password
 from os_auth.models.otp import EmailOTP
 from os_auth.models.users import User
-from os_auth.services.auth_services import _revoke_all_sessions
+from os_auth.services.auth_services import _revoke_all_sessions, lock_user
 from os_auth.utils.otp import generate_otp, hash_otp, verify_otp_hash
 
 OTP_TTL = timedelta(minutes=10)
@@ -41,6 +41,10 @@ def _issue_otp(db, user_id, *, purpose: str, sender) -> None:
     user = db.query(User).filter(User.user_id == UUID(str(user_id))).first()
     if not user:
         raise HTTPException(404, "User not found")
+    # Serializes requests for this account so only one of them can pass the cooldown.
+    user = lock_user(db, user.id)
+    if not user:
+        raise HTTPException(404, "User not found")
     now = datetime.now(UTC)
 
     last = (
@@ -54,6 +58,7 @@ def _issue_otp(db, user_id, *, purpose: str, sender) -> None:
     )
     last_created_at = _as_utc(last.created_at) if last and last.created_at else None
     if last_created_at and now - last_created_at < RESEND_COOLDOWN:
+        db.rollback()
         raise HTTPException(429, "Please wait before requesting another code")
 
     # invalidate older codes for this purpose
@@ -72,13 +77,17 @@ def _issue_otp(db, user_id, *, purpose: str, sender) -> None:
             expires_at=now + OTP_TTL,
         )
     )
+    email = user.email
     db.commit()
 
-    sender(user.email, otp)
+    sender(email, otp)
 
 
 def _consume_otp(db, email: str, otp: str, *, purpose: str) -> User:
     user = db.query(User).filter(User.email == email.strip().lower()).first()
+    # The lock makes reading, counting, and using an attempt one step, and is held until
+    # the caller commits the change that the code authorizes.
+    user = lock_user(db, user.id) if user else None
     if not user:
         raise HTTPException(400, "Invalid or expired code")
 
@@ -90,10 +99,12 @@ def _consume_otp(db, email: str, otp: str, *, purpose: str) -> User:
             EmailOTP.used.is_(False),
         )
         .order_by(EmailOTP.created_at.desc())
+        .populate_existing()
         .first()
     )
     now = datetime.now(UTC)
     if not rec or _as_utc(rec.expires_at) < now or rec.attempts >= MAX_ATTEMPTS:
+        db.rollback()
         raise HTTPException(400, "Invalid or expired code")
 
     if not verify_otp_hash(otp, rec.otp_hash):
@@ -111,10 +122,9 @@ def issue_email_otp(db, user_id):
 
 def verify_email_otp(db, email: str, otp: str):
     user = db.query(User).filter(User.email == email.strip().lower()).first()
-    if not user:
+    if not user or user.is_verified:
+        # Replying "already verified" would tell a stranger that the account exists.
         raise HTTPException(400, "Invalid or expired code")
-    if user.is_verified:
-        return user
 
     user = _consume_otp(db, email, otp, purpose="verify_email")
     user.is_verified = True
@@ -141,6 +151,9 @@ def reset_password_with_otp(db, email: str, otp: str, new_password: str) -> User
         raise HTTPException(400, "Invalid or expired code")
 
     user = _consume_otp(db, email, otp, purpose="reset_password")
+    if not user.is_active:
+        db.rollback()
+        raise HTTPException(400, "Invalid or expired code")
     user.hashed_password = hash_password(new_password)
     _revoke_all_sessions(db, user.id)
     db.commit()

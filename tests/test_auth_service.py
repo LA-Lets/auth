@@ -34,7 +34,7 @@ from os_auth.services.otp_services import (
 )
 from os_auth import kathayati_worker
 from os_auth.routes.auth_router import register
-from os_auth.routes.otp_routes import ResendIn, resend_otp
+from os_auth.routes import otp_routes
 from os_auth.shcema.auth_shcema import RegisterIn
 from os_auth.utils.otp import verify_otp_hash
 
@@ -230,10 +230,7 @@ def test_kathayati_worker_failure_log_is_redacted(monkeypatch, caplog):
     assert all(record.exc_info is None for record in caplog.records)
 
 
-@pytest.mark.parametrize("route_name", ["register", "resend"])
-def test_delivery_failure_is_returned_without_sensitive_details(
-    monkeypatch, route_name
-):
+def test_delivery_failure_is_returned_without_sensitive_details(monkeypatch):
     api_key = "re_sensitive_test_key"
     otp = "482631"
 
@@ -244,23 +241,14 @@ def test_delivery_failure_is_returned_without_sensitive_details(
     db = Session()
 
     with pytest.raises(HTTPException) as error:
-        if route_name == "register":
-            register(
-                RegisterIn(
-                    email="new@example.com",
-                    full_name="New User",
-                    password="a strong password",
-                ),
-                db,
-            )
-        else:
-            identity = AuthService().register_user(
-                db,
-                "resend@example.com",
-                "Resend User",
-                "a strong password",
-            )
-            resend_otp(ResendIn(email=identity.email), db)
+        register(
+            RegisterIn(
+                email="new@example.com",
+                full_name="New User",
+                password="a strong password",
+            ),
+            db,
+        )
 
     assert error.value.status_code == 503
     assert error.value.detail == "Verification email could not be delivered."
@@ -272,34 +260,41 @@ def test_delivery_failure_is_returned_without_sensitive_details(
     db.close()
 
 
-@pytest.mark.parametrize("route_name", ["register", "resend"])
-def test_email_routes_keep_success_response_contract(monkeypatch, route_name):
+def test_resend_delivery_failure_is_only_logged(monkeypatch, caplog):
+    otp_values = []
+
+    def fail_delivery(email, generated_otp):
+        otp_values.append(generated_otp)
+        raise EmailDeliveryError(f"provider response {generated_otp}")
+
+    monkeypatch.setattr(otp_services, "send_otp_verifie_email", fail_delivery)
+    db = Session()
+    AuthService().register_user(db, "resend@example.com", "Resend User", "a strong password")
+
+    otp_routes._deliver_code(
+        db, "resend@example.com", kind="resend-otp", issue=otp_routes._issue_verification
+    )
+
+    assert "resend-otp failed reason=email_not_queued" in caplog.text
+    assert len(otp_values) == 1 and otp_values[0] not in caplog.text
+
+
+def test_register_keeps_success_response_contract(monkeypatch):
     monkeypatch.setattr(otp_services, "send_otp_verifie_email", lambda email, otp: None)
     db = Session()
 
-    if route_name == "register":
-        response = register(
-            RegisterIn(
-                email="success@example.com",
-                full_name="Success User",
-                password="a strong password",
-            ),
-            db,
-        )
-        expected = {
-            "message": "Account created. Check your email for the verification code."
-        }
-    else:
-        identity = AuthService().register_user(
-            db,
-            "resend-success@example.com",
-            "Resend Success",
-            "a strong password",
-        )
-        response = resend_otp(ResendIn(email=identity.email), db)
-        expected = {"message": "If the account exists, a new code was sent."}
+    response = register(
+        RegisterIn(
+            email="success@example.com",
+            full_name="Success User",
+            password="a strong password",
+        ),
+        db,
+    )
 
-    assert response == expected
+    assert response == {
+        "message": "Account created. Check your email for the verification code."
+    }
     db.close()
 
 

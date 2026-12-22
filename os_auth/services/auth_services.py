@@ -2,6 +2,7 @@ import hmac
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -267,11 +268,37 @@ class AuthService:
         return True
 
     def authenticate_user(self, db, email: str, password: str) -> TokenPair:
-        user = verify_credentials(db, email, password)
-        return _issue_tokens(db, user, family_id=str(uuid4()))
+        user, verified_hash = _verify_credentials(db, email, password)
+        return _issue_tokens(db, user.id, verified_hash, family_id=str(uuid4()))
 
     def verify_access_token(self, token: str) -> dict[str, Any]:
         return decode_access_token(token)
+
+    def is_session_active(self, db, claims: dict[str, Any]) -> bool:
+        """Return whether the sign-in session behind verified token claims is still open.
+
+        Tokens without a session (issued before sessions were recorded) are rejected; the
+        client recovers by refreshing.
+        """
+        session_id = claims.get("sid")
+        if not isinstance(session_id, str) or not session_id:
+            return False
+        try:
+            user_id = UUID(str(claims.get("sub")))
+        except ValueError:
+            return False
+        return (
+            db.query(RefreshToken.id)
+            .join(User, User.id == RefreshToken.user_id)
+            .filter(
+                RefreshToken.family_id == session_id,
+                User.user_id == user_id,
+                RefreshToken.revoked_at.is_(None),
+                RefreshToken.expires_at > now(),
+            )
+            .first()
+            is not None
+        )
 
     def refresh_session(self, db, raw_token: str) -> TokenPair:
         return _refresh(db, raw_token)
@@ -283,6 +310,7 @@ class AuthService:
         user = _get_user_by_public_id(db, user_id)
         if not user:
             raise AuthError("User not found")
+        lock_user(db, user.id)
         _revoke_all_sessions(db, user.id)
         db.commit()
 
@@ -302,12 +330,21 @@ class AuthService:
             raise AuthError("User not found")
         if not verify_password(current_password, user.hashed_password):
             raise InvalidCredentials()
-        user.hashed_password = hash_password(new_password)
+        verified_hash = user.hashed_password
+        new_hash = hash_password(new_password)
+        user = lock_user(db, user.id)
+        if not user or user.hashed_password != verified_hash:
+            db.rollback()
+            raise InvalidCredentials()
+        user.hashed_password = new_hash
         _revoke_all_sessions(db, user.id)
         db.commit()
 
     def deactivate_user(self, db, user_id: UUID | str) -> None:
         user = _get_user_by_public_id(db, user_id)
+        if not user:
+            raise AuthError("User not found")
+        user = lock_user(db, user.id)
         if not user:
             raise AuthError("User not found")
         user.is_active = False
@@ -354,25 +391,66 @@ def get_user_by_email(db, email):
     return db.query(User).filter(User.email == _normalize_email(email)).first()
 
 
+def lock_user(db, internal_id: int) -> User | None:
+    """Lock and re-read a user row.
+
+    Sign-in, refresh, sign-out, and password changes all take this lock first, so a session
+    cannot be created from state that a concurrent reset has already replaced.
+    """
+    return (
+        db.query(User)
+        .filter(User.id == internal_id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
+
+
+@lru_cache(maxsize=1)
+def _dummy_password_hash() -> str:
+    return hash_password("unusable-auth-dummy-password")
+
+
 def verify_credentials(db, email: str, password: str) -> User:
+    return _verify_credentials(db, email, password)[0]
+
+
+def _verify_credentials(db, email: str, password: str) -> tuple[User, str]:
+    """Return the user and the exact password hash that the password was checked against."""
     user = get_user_by_email(db, email)
     if not user:
-        # Keep timing comparable for unknown accounts without exposing account state.
-        verify_password(password, hash_password("unusable-auth-dummy-password"))
+        # One verification, as for a real account, keeps timing comparable for unknown ones.
+        verify_password(password, _dummy_password_hash())
         raise InvalidCredentials()
-    if not verify_password(password, user.hashed_password):
+    verified_hash = user.hashed_password
+    if not verify_password(password, verified_hash):
         raise InvalidCredentials()
     if not user.is_active:
         raise AccountDisabled()
     if not user.is_verified:
         raise EmailNotVerified()
-    if password_needs_rehash(user.hashed_password):
-        user.hashed_password = hash_password(password)
+    if password_needs_rehash(verified_hash):
+        upgraded_hash = hash_password(password)
+        user = lock_user(db, user.id)
+        if not user or user.hashed_password != verified_hash:
+            db.rollback()
+            raise InvalidCredentials()
+        user.hashed_password = upgraded_hash
         db.commit()
-    return user
+        verified_hash = upgraded_hash
+    return user, verified_hash
 
 
-def _issue_tokens(db, user: User, family_id: str) -> TokenPair:
+def _issue_tokens(db, internal_user_id: int, verified_hash: str, family_id: str) -> TokenPair:
+    user = lock_user(db, internal_user_id)
+    if not user or user.hashed_password != verified_hash:
+        # The password was changed or reset after it was checked.
+        db.rollback()
+        raise InvalidCredentials()
+    if not user.is_active:
+        db.rollback()
+        raise AccountDisabled()
+    public_id = user.user_id
     raw, hashed = new_refresh_token()
     session = RefreshToken(
         user_id=user.id,
@@ -382,16 +460,28 @@ def _issue_tokens(db, user: User, family_id: str) -> TokenPair:
     )
     db.add(session)
     db.commit()
-    return TokenPair(create_access_token(user.user_id), raw)
+    return TokenPair(create_access_token(public_id, family_id), raw)
+
+
+def _lock_session(db, raw_token: str) -> tuple[User | None, RefreshToken | None]:
+    """Lock the token's user, then the token, and return both as currently stored."""
+    token_hash = hash_refresh_token(raw_token)
+    owner_id = db.query(RefreshToken.user_id).filter_by(token_hash=token_hash).scalar()
+    if owner_id is None:
+        return None, None
+    user = lock_user(db, owner_id)
+    row = (
+        db.query(RefreshToken)
+        .filter_by(token_hash=token_hash)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
+    return user, row
 
 
 def _refresh(db, raw_token: str) -> TokenPair:
-    row = (
-        db.query(RefreshToken)
-        .filter_by(token_hash=hash_refresh_token(raw_token))
-        .with_for_update()
-        .first()
-    )
+    user, row = _lock_session(db, raw_token)
     if not row:
         raise SessionInvalid()
     if row.revoked_at:
@@ -404,18 +494,19 @@ def _refresh(db, raw_token: str) -> TokenPair:
         row.revoked_at = now()
         db.commit()
         raise SessionInvalid()
-    user = db.get(User, row.user_id)
     if not user or not user.is_active:
         row.revoked_at = now()
         db.commit()
         raise AccountDisabled()
 
     # Both revocation and replacement are committed together, preserving rotation atomicity.
+    public_id = user.user_id
+    family_id = row.family_id
     row.revoked_at = now()
     replacement_raw, replacement_hash = new_refresh_token()
     replacement = RefreshToken(
         user_id=user.id,
-        family_id=row.family_id,
+        family_id=family_id,
         token_hash=replacement_hash,
         expires_at=now() + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS),
     )
@@ -423,14 +514,14 @@ def _refresh(db, raw_token: str) -> TokenPair:
     db.flush()
     row.replaced_by = replacement.id
     db.commit()
-    return TokenPair(create_access_token(user.user_id), replacement_raw)
+    return TokenPair(create_access_token(public_id, family_id), replacement_raw)
 
 
 def _revoke_session(db, raw_token: str) -> None:
-    row = db.query(RefreshToken).filter_by(token_hash=hash_refresh_token(raw_token)).first()
-    if row and row.revoked_at is None:
-        row.revoked_at = now()
-        db.commit()
+    # The browser may have just rotated this token, so end its replacements as well.
+    _, row = _lock_session(db, raw_token)
+    if row:
+        _revoke_family(db, row.family_id)
 
 
 def _revoke_family(db, family_id: str) -> None:

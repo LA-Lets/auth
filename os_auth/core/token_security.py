@@ -15,7 +15,7 @@ from os_auth.core.config import (
 )
 
 
-def create_access_token(user_id: UUID | str) -> str:
+def create_access_token(user_id: UUID | str, session_id: str | None = None) -> str:
     if not JWT_PRIVATE_KEY:
         raise RuntimeError("JWT_PRIVATE_KEY is not configured")
 
@@ -29,6 +29,9 @@ def create_access_token(user_id: UUID | str) -> str:
         "jti": str(uuid4()),
         "exp": now + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
     }
+    if session_id is not None:
+        # Ties the token to its sign-in session so revoking the session ends it early.
+        payload["sid"] = session_id
 
     return jwt.encode(
         payload,

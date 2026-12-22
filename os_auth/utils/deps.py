@@ -28,4 +28,6 @@ def get_current_user(
     identity = auth_service.get_identity(db, user_id)
     if not identity or not identity.is_active:
         raise HTTPException(401, "Invalid token")
+    if not auth_service.is_session_active(db, payload):
+        raise HTTPException(401, "Session ended")
     return {"user_id": user_id}

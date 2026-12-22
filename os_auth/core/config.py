@@ -64,6 +64,14 @@ REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
 DB_POOL_RECYCLE_SECONDS = int(os.getenv("DB_POOL_RECYCLE_SECONDS", "300"))
 CROSS_SITE = os.getenv("CROSS_SITE", "false").lower() == "true"
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true").lower() == "true"
+# Browser origins allowed to call the API with credentials.
+ALLOWED_ORIGINS = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+if not ALLOWED_ORIGINS and APP_ENV != "production":
+    ALLOWED_ORIGINS = ["http://localhost:3000", "http://localhost:5173"]
 AUTO_CREATE_TABLES = (
     os.getenv(
         "AUTO_CREATE_TABLES",
